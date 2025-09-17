@@ -59,6 +59,14 @@ contract FundMe {
     /// @dev 用于获取 ETH/USD 实时价格
     AggregatorV3Interface internal dataFeed;
 
+    /// @notice 关联的 ERC20 代币合约地址
+    /// @dev 用于与 FundTokenERC20 合约交互，控制权限
+    address public erc20Address;
+
+    /// @notice 项目方是否已成功提取资金
+    /// @dev 用于标记众筹状态，防止重复操作和退款
+    bool public getFundSuccess = false;
+
     // ============ 构造函数 ============
     
     /**
@@ -195,6 +203,9 @@ contract FundMe {
         // call 方法比 transfer 和 send 更安全，支持更复杂的调用
         (bool success, ) = payable(owner).call{value: amount}("");
         require(success, "Transfer failed");
+        
+        // 标记众筹成功，防止重复操作和退款
+        getFundSuccess = true;
     }
 
     /**
@@ -206,6 +217,9 @@ contract FundMe {
     function reFund() external noReentrancy {  
         // 检查锁定期是否结束
         require(block.timestamp >= deployTimestamp + lockTime, "Lock time not reached");
+        
+        // 检查项目方是否已经提取资金
+        require(!getFundSuccess, "Funds already withdrawn by owner");
         
         // 检查众筹是否未达到目标
         require(converEthToUsd(address(this).balance) < TARGET_USD, "Target reached, no refund");
@@ -226,6 +240,7 @@ contract FundMe {
     
     /**
      * @notice 检查锁定期是否结束
+     * @dev 通过比较当前时间戳与部署时间戳加锁定期时长来判断
      * @return 锁定期是否结束
      */
     function isLockPeriodOver() public view returns (bool) {
@@ -234,6 +249,7 @@ contract FundMe {
     
     /**
      * @notice 获取剩余锁定期时间
+     * @dev 计算距离锁定期结束还有多少秒
      * @return 剩余锁定期时间（秒），如果已结束则返回0
      */
     function getRemainingLockTime() public view returns (uint256) {
@@ -245,6 +261,7 @@ contract FundMe {
     
     /**
      * @notice 检查众筹是否达到目标
+     * @dev 通过比较当前众筹金额与目标金额来判断
      * @return 是否达到众筹目标
      */
     function isTargetReached() public view returns (bool) {
@@ -253,14 +270,39 @@ contract FundMe {
     
     /**
      * @notice 获取当前众筹进度
+     * @dev 将合约中的 ETH 余额转换为美元价值
      * @return 当前众筹金额的美元价值（18位小数）
-     */
+     */ 
     function getCurrentFundingInUSD() public view returns (uint256) {
         return converEthToUsd(address(this).balance);
+    }
+
+    /**
+     * @notice 设置关联的 ERC20 代币合约地址
+     * @dev 只有合约拥有者可以调用，用于建立与 FundTokenERC20 的关联
+     * @param _erc20Address ERC20 代币合约的地址
+     */
+    function setErc20Address(address _erc20Address) public onlyOwner {
+        require(_erc20Address != address(0), "Invalid ERC20 address");
+        erc20Address = _erc20Address;
+    }
+
+    /**
+     * @notice 更新资助者的资助金额记录
+     * @dev 只有关联的 ERC20 合约可以调用，用于代币铸造时更新资助记录
+     * @param funder 资助者地址
+     * @param amountToUpdate 更新后的资助金额
+     * @notice 此函数用于防止重复铸造代币
+     */
+    function setFundersToAmount(address funder, uint256 amountToUpdate) external {
+        require(msg.sender == erc20Address, "You do not have permission to set funder to amount");
+        require(funder != address(0), "Invalid funder address");
+        fundersToAmount[funder] = amountToUpdate;
     }
     
     /**
      * @notice 获取合约当前余额
+     * @dev 返回合约中存储的以太币余额
      * @return 合约中的以太币余额（wei）
      */
     function getContractBalance() public view returns (uint256) {
